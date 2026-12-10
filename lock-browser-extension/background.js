@@ -1,7 +1,7 @@
 const endpoint = 'https://ocean-pricing.onrender.com/api/lock-feed';
 chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
-chrome.runtime.onInstalled.addListener(() => chrome.alarms.create('refresh-locks', { periodInMinutes: 15 }));
-chrome.runtime.onStartup.addListener(() => chrome.alarms.create('refresh-locks', { periodInMinutes: 15 }));
+chrome.runtime.onInstalled.addListener(() => chrome.alarms.create('refresh-locks', { periodInMinutes: 1440 }));
+chrome.runtime.onStartup.addListener(() => chrome.alarms.create('refresh-locks', { periodInMinutes: 1440 }));
 let refreshPending = null;
 function refresh() {
   if (!refreshPending) refreshPending = refreshOnce().finally(() => { refreshPending = null; });
