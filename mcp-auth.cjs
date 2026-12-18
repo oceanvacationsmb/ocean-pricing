@@ -71,9 +71,32 @@ class ConnectorAuth{
  }
  getCode(client,code){this.prune();const value=this.codes.get(code);if(!value||value.client.client_id!==client.client_id)throw new InvalidGrantError('Invalid or expired code.');return value;}
  async challengeForAuthorizationCode(client,code){return this.getCode(client,code).params.codeChallenge;}
- async issue(client,scopes){this.prune();const access=random(),refresh=random();const base={clientId:client.client_id,scopes,resource:this.origin+'/mcp'};
+ // Serialize refresh, issuance and revocation so recovery cannot undo a later revocation.
+ changeGrant(operation){
+  const result=(this.grantQueue||Promise.resolve()).then(operation);
+  this.grantQueue=result.catch(()=>{});
+  return result;
+ }
+ issue(client,scopes){return this.changeGrant(()=>this.persistIssue(client,scopes));}
+ async persistIssue(client,scopes,previousKey){
+  this.prune();
+  const previous=previousKey&&this.grant('refresh',previousKey);
+  const access=random(),refresh=random();
+  const base={clientId:client.client_id,scopes,resource:this.origin+'/mcp'};
+  if(previousKey)this.deleteGrant('refresh',previousKey);
   this.tokens.set(hash(access),{...base,expires:Date.now()+3600000});this.refresh.set(hash(refresh),{...base,expires:Date.now()+30*86400000});
-  await this.saveGrants();
+  try{
+   await this.saveGrants();
+  }catch(error){
+   // No token pair was delivered. Drop both new entries and allow a retry
+   // only with the original grant, retaining its expiry, client and scopes.
+   this.deleteGrant('access',hash(access));
+   this.deleteGrant('refresh',hash(refresh));
+   if(previous&&previous.expires>Date.now())this.refresh.set(previousKey,previous);
+   // Store.save also writes local disk before the remote flush completes.
+   try{await this.saveGrants();}catch{ /* keep the original failure */ }
+   throw error;
+  }
   return {access_token:access,refresh_token:refresh,token_type:'Bearer',expires_in:3600,scope:scopes.join(' ')};
  }
  async exchangeAuthorizationCode(client,code,verifier,redirectUri,resource){const entry=this.getCode(client,code);
@@ -81,12 +104,25 @@ class ConnectorAuth{
   if((verifier!==undefined&&hash(verifier)!==entry.params.codeChallenge)||redirectUri!==entry.params.redirectUri||(resource&&resource.href!==this.origin+'/mcp'))throw new InvalidGrantError('Authorization verification failed.');
   this.codes.delete(code);return this.issue(client,entry.params.scopes);
  }
- async exchangeRefreshToken(client,token,scopes,resource){this.prune();const value=this.grant('refresh',hash(token));
-  if(!value||value.clientId!==client.client_id||(resource&&resource.href!==this.origin+'/mcp'))throw new InvalidGrantError('Reconnect Ocean Vacations.');
-  const next=scopes||value.scopes;if(next.some(s=>!value.scopes.includes(s)))throw new InvalidScopeError('Scope escalation rejected.');
-  this.deleteGrant('refresh',hash(token));return this.issue(client,next);
+ exchangeRefreshToken(client,token,scopes,resource){
+  return this.changeGrant(async()=>{
+   this.prune();
+   const key=hash(token);
+   const value=this.grant('refresh',key);
+   if(!value||value.clientId!==client.client_id||(resource&&resource.href!==this.origin+'/mcp'))throw new InvalidGrantError('Reconnect Ocean Vacations.');
+   const next=scopes||value.scopes;if(next.some(s=>!value.scopes.includes(s)))throw new InvalidScopeError('Scope escalation rejected.');
+   return this.persistIssue(client,next,key);
+  });
  }
  async verifyAccessToken(token){this.prune();const value=this.grant('access',hash(token));if(!value)throw new InvalidTokenError('Reconnect Ocean Vacations.');return {token,clientId:value.clientId,scopes:value.scopes,expiresAt:Math.floor(value.expires/1000),resource:value.resource};}
- async revokeToken(client,request){for(const kind of ['access','refresh']){const key=hash(request.token);if(this.grant(kind,key)?.clientId===client.client_id)this.deleteGrant(kind,key);}await this.saveGrants();}
+ revokeToken(client,request){
+  return this.changeGrant(async()=>{
+   const key=hash(request.token);
+   for(const kind of ['access','refresh']){
+    if(this.grant(kind,key)?.clientId===client.client_id)this.deleteGrant(kind,key);
+   }
+   await this.saveGrants();
+  });
+ }
 }
 module.exports={ConnectorAuth};

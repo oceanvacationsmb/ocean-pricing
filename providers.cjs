@@ -1,3 +1,4 @@
+const {guestyResponse}=require('./mcp-diagnostics.cjs');
 const fail=(status,message)=>Object.assign(new Error(message),{status});
 const number=value=>value!==null&&value!==undefined&&value!==''&&Number.isFinite(Number(value))?Number(value):null;
 function channelLinks(p){const links={};const visit=(v,d=0)=>{if(!v||d>6)return;if(typeof v==='string'){try{const u=new URL(v);if(u.protocol!=='https:')return;if(/(^|\.)airbnb\.com$/i.test(u.hostname)&&/^\/rooms\/\d{6,22}/.test(u.pathname))links.airbnb=u.origin+u.pathname;if(/(^|\.)(vrbo\.com|homeaway\.com)$/i.test(u.hostname))links.vrbo=u.origin+u.pathname;}catch{}return;}if(typeof v==='object')for(const [k,x]of Object.entries(v))if(!/token|secret|password/i.test(k))visit(x,d+1);};visit(p.integrations);visit(p.channels);return links;}
@@ -28,7 +29,10 @@ class Providers{
  status(){return {guesty:Boolean(this.credentials.guestyClientId&&this.credentials.guestyClientSecret),airroi:Boolean(this.credentials.airroiKey),guestyPausedUntil:this.guestyPauseUntil>Date.now()?new Date(this.guestyPauseUntil).toISOString():null};}
  disconnect(){this.credentials={};this.token=null;}
  setRateLimitStore(directory){this.limitFile=null;this.guestyPauseUntil=0;this.guestyPauseKind='';}
- guestyRequest(url,options){const run=async()=>{const wait=this.nextGuestyRequest-Date.now();if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait));this.nextGuestyRequest=Date.now()+1100;const response=await this.request(url,options);if(response.status===429){const auth=url.includes('/oauth2/'),retry=response.headers?.get?.('retry-after');throw fail(429,'Guesty rate limit reached ('+(auth?'authentication':'API')+').'+(retry?' Guesty asks you to wait '+retry+' before retrying.':' Guesty did not provide a retry time.')+' The app did not retry or set a local lockout. Saved rates are kept.');}return response;};const result=this.guestyQueue.then(run,run);this.guestyQueue=result.catch(()=>{});return result;}
+ guestyRequest(url,options){const run=async()=>{const wait=this.nextGuestyRequest-Date.now();if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait));this.nextGuestyRequest=Date.now()+1100;let response;
+  try{response=await this.request(url,options);}catch(error){guestyResponse(url,null);throw error;}
+  guestyResponse(url,response);
+  if(response.status===429){const auth=url.includes('/oauth2/'),retry=response.headers?.get?.('retry-after');throw fail(429,'Guesty rate limit reached ('+(auth?'authentication':'API')+').'+(retry?' Guesty asks you to wait '+retry+' before retrying.':' Guesty did not provide a retry time.')+' The app did not retry or set a local lockout. Saved rates are kept.');}return response;};const result=this.guestyQueue.then(run,run);this.guestyQueue=result.catch(()=>{});return result;}
 
  async guestyToken(){
   if(this.token&&this.token.expires>Date.now()+60000)return this.token.value;

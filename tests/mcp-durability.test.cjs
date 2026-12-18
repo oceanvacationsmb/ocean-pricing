@@ -57,3 +57,59 @@ test('Guesty inbox reads automatically renew expired and rejected provider token
   await providers.guestyGet('/communication/conversations');
   assert.equal(authCalls, 3); assert.equal(reads, 4);
 });
+
+test('failed refresh storage leaves the original grant usable and no unissued credentials', async () => {
+  let disk, staged, fail = false;
+  const store = { data: {}, save() { staged = JSON.stringify(this.data); },
+    async flush() {
+      if (fail) throw Error('temporary storage outage');
+      disk = staged;
+    } };
+  const client = { client_id: 'synthetic' };
+  const auth = new ConnectorAuth(origin, 'test-password', store);
+  const first = await auth.issue(client, ['guesty:read']);
+  const before = JSON.parse(disk).mcpGrants;
+  fail = true;
+  await assert.rejects(auth.exchangeRefreshToken(client, first.refresh_token), /temporary storage outage/);
+  assert.deepEqual(Object.keys(store.data.mcpGrants.refresh), Object.keys(before.refresh));
+  assert.deepEqual(Object.keys(store.data.mcpGrants.access), Object.keys(before.access));
+  assert.equal(auth.tokens.size, 1);
+  assert.equal(auth.refresh.size, 1);
+  fail = false;
+  const retry = await auth.exchangeRefreshToken(client, first.refresh_token);
+  const restarted = new ConnectorAuth(origin, 'test-password', { ...store, data: JSON.parse(disk) });
+  assert.deepEqual((await restarted.verifyAccessToken(retry.access_token)).scopes, ['guesty:read']);
+  await assert.rejects(restarted.exchangeRefreshToken(client, first.refresh_token));
+});
+
+test('concurrent refresh requests can only consume a saved grant once', async () => {
+  const store = { data: {}, save() {}, async flush() {} };
+  const client = { client_id: 'synthetic' };
+  const auth = new ConnectorAuth(origin, 'test-password', store);
+  const first = await auth.issue(client, ['guesty:read']);
+  const restarted = new ConnectorAuth(origin, 'test-password', store);
+  const results = await Promise.allSettled([1,2].map(() => restarted.exchangeRefreshToken(client, first.refresh_token)));
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+});
+
+test('a revocation queued during a failed refresh stays effective after restart', async () => {
+  let rejectSave, started;
+  const saving = new Promise(resolve => { started = resolve; });
+  const store = { data: {}, save() {}, async flush() {} };
+  const auth = new ConnectorAuth(origin, 'test-password', store);
+  const client = { client_id: 'synthetic' };
+  const first = await auth.issue(client, ['guesty:read']);
+  store.flush = () => new Promise((resolve, reject) => {
+    store.flush = async () => {};
+    rejectSave = reject;
+    started();
+  });
+  const renewal = auth.exchangeRefreshToken(client, first.refresh_token);
+  await saving;
+  const revoked = auth.revokeToken(client, { token: first.refresh_token });
+  rejectSave(Error('storage failed'));
+  await assert.rejects(renewal, /storage failed/);
+  await revoked;
+  const restarted = new ConnectorAuth(origin, 'test-password', store);
+  await assert.rejects(restarted.exchangeRefreshToken(client, first.refresh_token));
+});

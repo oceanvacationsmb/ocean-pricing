@@ -1,4 +1,5 @@
 const express=require('express');
+const {diagnostics,toolEvent}=require('./mcp-diagnostics.cjs');
 const {z}=require('zod');
 const {McpServer}=require('@modelcontextprotocol/sdk/server/mcp.js');
 const {StreamableHTTPServerTransport}=require('@modelcontextprotocol/sdk/server/streamableHttp.js');
@@ -40,10 +41,11 @@ function createTools({store,providers}){
   }}
  };
 }
-function createMcpApp({store,providers,hosting}){
+function createMcpApp({store,providers,hosting,diagnosticLog}){
  const app=express(),origin=hosting?.origin||'http://127.0.0.1:8772';
  const auth=new ConnectorAuth(origin,hosting?.password||process.env.ADMIN_PASSWORD||'',store);
  app.disable('x-powered-by');
+ app.use(diagnostics(diagnosticLog));
  app.use((req,res,next)=>{res.set('Cache-Control','no-store');next();});
  app.use(mcpAuthRouter({provider:auth,issuerUrl:new URL(origin),resourceServerUrl:new URL(origin+'/mcp'),scopesSupported:['guesty:read','guesty:write'],resourceName:'Ocean Vacations Guesty'}));
  app.post('/connect/approve',express.urlencoded({extended:false,limit:'12kb'}),(req,res)=>auth.approve(req,res));
@@ -53,8 +55,15 @@ function createMcpApp({store,providers,hosting}){
   const tools=createTools({store,providers});
   for(const [name,tool]of Object.entries(tools)){
    server.registerTool(name,{description:tool.description,inputSchema:tool.schema,annotations:{readOnlyHint:tool.readOnly,destructiveHint:!tool.readOnly,openWorldHint:true}},async args=>{
-    if(!tool.readOnly&&!req.auth.scopes.includes('guesty:write'))return {...result({error:'Reconnect with write permission.'}),isError:true};
-    try{return result(await tool.run(args));}catch(error){return {...result({error:error.status?error.message:'Guesty operation failed. No automatic retry was made.'}),isError:true};}
+    toolEvent(name,'started');
+    if(!tool.readOnly&&!req.auth.scopes.includes('guesty:write')){toolEvent(name,'scope_denied',403);return {...result({error:'Reconnect with write permission.'}),isError:true};}
+    try{
+     const output=result(await tool.run(args));
+     toolEvent(name,'completed');
+     return output;
+    }catch(error){
+     toolEvent(name,'failed',error.status);
+     return {...result({error:error.status?error.message:'Guesty operation failed. No automatic retry was made.'}),isError:true};}
    });
   }
   const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
