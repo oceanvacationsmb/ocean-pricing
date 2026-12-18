@@ -43,6 +43,8 @@ function createTools({store,providers}){
 }
 function createMcpApp({store,providers,hosting,diagnosticLog}){
  const app=express(),origin=hosting?.origin||'http://127.0.0.1:8772';
+ // Render terminates TLS and forwards requests through its immediate proxy.
+ if(hosting)app.set('trust proxy',1);
  const auth=new ConnectorAuth(origin,hosting?.password||process.env.ADMIN_PASSWORD||'',store);
  app.disable('x-powered-by');
  app.use(diagnostics(diagnosticLog));

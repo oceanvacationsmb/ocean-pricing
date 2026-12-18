@@ -14,6 +14,15 @@ function diagnostics(log = record => console.info(JSON.stringify(record))) {
       try { log({ connector: 'guesty', id, route, ...fields }); } catch { /* logging must not affect delivery */ }
     };
     report({ stage: 'received' });
+    if (route === '/token') {
+      const json = res.json;
+      const safeCodes = new Set(['invalid_request', 'invalid_client', 'invalid_grant', 'invalid_scope',
+        'unsupported_grant_type', 'unauthorized_client', 'server_error', 'temporarily_unavailable']);
+      res.json = function (body) {
+        if (safeCodes.has(body?.error)) report({ stage: 'oauth_error', code: body.error });
+        return json.call(this, body);
+      };
+    }
     res.once('finish', () => report({ stage: 'response', status: res.statusCode }));
     res.once('close', () => { if (!res.writableFinished) report({ stage: 'disconnected' }); });
     context.run(report, next);
