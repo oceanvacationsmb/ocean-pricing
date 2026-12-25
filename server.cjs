@@ -134,7 +134,7 @@ async function start(){
  if(env.GUESTY_CLIENT_ID)credentials.guestyClientId=env.GUESTY_CLIENT_ID;if(env.GUESTY_CLIENT_SECRET)credentials.guestyClientSecret=env.GUESTY_CLIENT_SECRET;if(env.AIRROI_API_KEY)credentials.airroiKey=env.AIRROI_API_KEY;providers.configure(credentials);
  const renderKeys=hosting&&env.RENDER_API_KEY?new (require('./render-keys.cjs').RenderKeys)({token:env.RENDER_API_KEY,serviceId:env.RENDER_SERVICE_ID}):null;
  const app=createApp({hosting,providers,renderKeys,directory:env.DATA_DIR||path.join(__dirname,'.local')});
- if(env.GITHUB_DATA_TOKEN){const remote=new (require('./github-store.cjs').GitHubStore)({repo:env.GITHUB_DATA_REPO,token:env.GITHUB_DATA_TOKEN,branch:env.GITHUB_DATA_BRANCH||'main'});const saved=await remote.load();if(saved){app.store.data=saved;app.store.save();}else if(app.store.data.properties.length){throw Error('GitHub data.json is missing. Upload your existing backup privately before starting.');}app.store.remote=remote;}
+ if(env.GITHUB_DATA_TOKEN){const remote=new (require('./github-store.cjs').GitHubStore)({repo:env.GITHUB_DATA_REPO,token:env.GITHUB_DATA_TOKEN,branch:env.GITHUB_DATA_BRANCH||'main'});const saved=await remote.load();if(saved){app.store.data=saved;app.store.save();}else if(app.store.data.properties.length){throw Error('GitHub data.json is missing. Upload your existing backup privately before starting.');}app.store.remote=remote;providers.setGuestyStorage(new (require('./guesty-state.cjs').RemoteState)(remote));}
  app.server.listen(port,hosting?'0.0.0.0':'127.0.0.1',()=>console.log('Ocean Pricing is ready on port '+port));
 }
 if(require.main===module)start().catch(error=>{console.error(error.message);process.exitCode=1;});

@@ -87,9 +87,10 @@ Guesty credentials are a separate connection: expired Guesty tokens are renewed
 with the existing client credentials. A read-only GET rejected with 401 refreshes
 the provider token and retries once. Writes, paid requests, and 429 responses are
 not automatically retried. Concurrent identical reads share a single in-flight request.
-A Guesty 429 pauses that service in memory for Retry-After (five seconds if absent).
-API and token requests have separate cooldowns. ChatGPT receives the wait time and
-UTC retry time. Queued writes are never replayed.
+Guesty token state, request counts and separate API and authentication
+deadlines persist across workers using the same private store. See
+[Guesty authentication and recovery](GUESTY-AUTH.md) for deployment and verification.
+Queued writes are never replayed.
 Restart/expiry/inbox renewal tests use mocked Guesty
 responses and do not modify live reservations, rates, or messages.
 

@@ -40,6 +40,6 @@ test('HTTP dates, fallback and independent token scope',()=>{
   assert.throws(()=>pacing.check(url,new Response(null,{status:429,headers:{'Retry-After':date}})),{retryAt:new Date(date).toISOString()});
   const auth='https://open-api.guesty.com/oauth2/token';
   pacing.check(auth);
-  assert.throws(()=>pacing.check(auth,new Response(null,{status:429})),{retryAfterSeconds:5});
+  assert.throws(()=>pacing.check(auth,new Response(null,{status:429})),{retryAfterSeconds:86400});
   assert.throws(()=>pacing.check(url),{status:429});
 });
