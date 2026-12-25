@@ -1,3 +1,4 @@
+const {GuestyPacing}=require('./guesty-pacing.cjs');
 const {guestyResponse}=require('./mcp-diagnostics.cjs');
 const fail=(status,message)=>Object.assign(new Error(message),{status});
 const number=value=>value!==null&&value!==undefined&&value!==''&&Number.isFinite(Number(value))?Number(value):null;
@@ -24,15 +25,33 @@ function normalizeListingDetails(payload){
  return {days:[],name:typeof info.listing_name==='string'?info.listing_name.slice(0,160):null,rating:rating>0&&rating<=5?rating:null,reviewCount:reviews>=0?reviews:null,cleaningFee:number(pricing?.cleaning_fee),shortStayCleaningFee:number(pricing?.short_stay_cleaning_fee),extraGuestFee:number(pricing?.extra_guest_fee),currency:pricing?.currency||null,feeScope:'extra-guest-only'};
 }
 class Providers{
+ pacing = new GuestyPacing();
  constructor(request=fetch){this.request=async(url,options)=>{try{return await request(url,options);}catch(error){const service=new URL(url).hostname.includes('guesty')?'Guesty':'AirROI';const code=error.cause?.code||error.code;if(code==='EACCES'||code==='EPERM')throw fail(502,service+' connection was blocked by Windows or the app runtime. Restart the app with network access. Saved data was kept.');if(error.name==='TimeoutError'||error.name==='AbortError')throw fail(504,service+' did not respond in time. Try again later; no automatic retry was made.');throw fail(502,'Could not connect to '+service+'. Check your internet connection and try again. Saved data was kept.');}};this.credentials={};this.token=null;this.tokenPending=null;this.guestyQueue=Promise.resolve();this.nextGuestyRequest=0;this.guestyPauseUntil=0;this.guestyPauseKind='';this.limitFile=null;}
- configure(values){if(values.guestyClientId||values.guestyClientSecret){if(!values.guestyClientId||!values.guestyClientSecret)throw fail(400,'Enter both Guesty Client ID and Client Secret.');const changed=this.credentials.guestyClientId!==values.guestyClientId||this.credentials.guestyClientSecret!==values.guestyClientSecret;this.credentials.guestyClientId=values.guestyClientId;this.credentials.guestyClientSecret=values.guestyClientSecret;if(changed)this.token=null;}if(values.airroiKey)this.credentials.airroiKey=values.airroiKey;}
+ configure(values){if(values.guestyClientId||values.guestyClientSecret){if(!values.guestyClientId||!values.guestyClientSecret)throw fail(400,'Enter both Guesty Client ID and Client Secret.');const changed=this.credentials.guestyClientId!==values.guestyClientId||this.credentials.guestyClientSecret!==values.guestyClientSecret;this.credentials.guestyClientId=values.guestyClientId;this.credentials.guestyClientSecret=values.guestyClientSecret;if(changed){this.token=null;this.pacing=new GuestyPacing();}}if(values.airroiKey)this.credentials.airroiKey=values.airroiKey;}
  status(){return {guesty:Boolean(this.credentials.guestyClientId&&this.credentials.guestyClientSecret),airroi:Boolean(this.credentials.airroiKey),guestyPausedUntil:this.guestyPauseUntil>Date.now()?new Date(this.guestyPauseUntil).toISOString():null};}
- disconnect(){this.credentials={};this.token=null;}
+ disconnect(){this.pacing=new GuestyPacing();this.credentials={};this.token=null;}
  setRateLimitStore(directory){this.limitFile=null;this.guestyPauseUntil=0;this.guestyPauseKind='';}
- guestyRequest(url,options){const run=async()=>{const wait=this.nextGuestyRequest-Date.now();if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait));this.nextGuestyRequest=Date.now()+1100;let response;
-  try{response=await this.request(url,options);}catch(error){guestyResponse(url,null);throw error;}
-  guestyResponse(url,response);
-  if(response.status===429){const auth=url.includes('/oauth2/'),retry=response.headers?.get?.('retry-after');throw fail(429,'Guesty rate limit reached ('+(auth?'authentication':'API')+').'+(retry?' Guesty asks you to wait '+retry+' before retrying.':' Guesty did not provide a retry time.')+' The app did not retry or set a local lockout. Saved rates are kept.');}return response;};const result=this.guestyQueue.then(run,run);this.guestyQueue=result.catch(()=>{});return result;}
+ guestyRequest(url,options){
+  const pacing=this.pacing;
+  const writing=options.method!=='GET' && !url.includes('/oauth2/token');
+  if(writing)pacing.reads.clear();
+  const run=async()=>{
+   pacing.check(url);
+   const wait=this.nextGuestyRequest-Date.now();
+   if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait));
+   this.nextGuestyRequest=Date.now()+1100;
+   let response;
+   try{response=await this.request(url,options);}
+   catch(error){guestyResponse(url,null);throw error;}
+   finally{if(writing)pacing.reads.clear();}
+   guestyResponse(url,response);
+   if(response.status===429)pacing.check(url,response);
+   return response;
+  };
+  const result=this.guestyQueue.then(run,run);
+  this.guestyQueue=result.catch(()=>{});
+  return result;
+ }
 
  async guestyToken(){
   if(this.token&&this.token.expires>Date.now()+60000)return this.token.value;
@@ -41,7 +60,11 @@ class Providers{
   this.tokenPending=(async()=>{const response=await this.guestyRequest('https://open-api.guesty.com/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:new URLSearchParams({grant_type:'client_credentials',scope:'open-api',client_id:this.credentials.guestyClientId,client_secret:this.credentials.guestyClientSecret}),signal:AbortSignal.timeout(30000)});if(!response.ok)throw fail(502,'Guesty authentication failed. Check the Open API credentials and account permissions.');const result=await response.json();if(!result.access_token)throw fail(502,'Guesty did not return an access token.');this.token={value:result.access_token,expires:Date.now()+(number(result.expires_in)||86400)*1000};return result.access_token;})();
   try{return await this.tokenPending;}finally{this.tokenPending=null;}
  }
- async guestyGet(path){
+ guestyGet(path){
+  return this.pacing.read(path,()=>this.loadGuesty(path));
+ }
+ async loadGuesty(path){
+  this.pacing.check('https://open-api.guesty.com/v1'+path);
   let token=await this.guestyToken();
   const read=()=>this.guestyRequest('https://open-api.guesty.com/v1'+path,{method:'GET',headers:{Authorization:'Bearer '+token,Accept:'application/json'},signal:AbortSignal.timeout(45000)});
   let response=await read();
