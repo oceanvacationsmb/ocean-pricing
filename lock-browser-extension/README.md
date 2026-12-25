@@ -2,7 +2,7 @@
 
 ## Any Guesty page (0.3.1)
 
-An open Guesty tab anywhere in app.guesty.com is now sufficient to start collection. If there is no lock-list tab, Refresh or the 15-minute alarm opens one inactive background tab using the existing Guesty session. It never navigates the inbox/calendar tab or bypasses sign-in. The background lock tab remains open for subsequent collections; if closed, it is recreated on the next collection while another Guesty tab exists. Computer awake, Chrome running, and a valid Guesty session are still required.
+An open Guesty tab anywhere in app.guesty.com is now sufficient to start collection. If there is no lock-list tab, Refresh or the daily alarm opens one inactive background tab using the existing Guesty session. It never navigates the inbox/calendar tab or bypasses sign-in. The background lock tab remains open for subsequent collections; if closed, it is recreated on the next collection while another Guesty tab exists. Computer awake, Chrome running, and a valid Guesty session are still required.
 
 ## Calendar refresh button (0.3.0)
 
@@ -10,7 +10,7 @@ On the original GitHub-hosted calendar, Refresh locks now asks this installed ex
 
 ## All-lock rollout (0.2.0)
 
-After verifying the pilot, change Render `LOCK_EXPECTED_LISTING_IDS` to `all`. The server requires at least 26 unique known properties (override with `LOCK_EXPECTED_COUNT` only after verifying inventory) and rejects collections missing previously seen properties. Reload this unpacked extension, enable All linked locks, Save, and Refresh now. Existing upload/view keys remain unchanged. Automatic collection continues every 15 minutes while the signed-in Guesty tab and Chrome are open. Removal of a linked property requires an intentional server configuration/restart; incomplete refreshes do not erase last good readings.
+After verifying the pilot, change Render `LOCK_EXPECTED_LISTING_IDS` to `all`. The server requires at least 26 unique known properties (override with `LOCK_EXPECTED_COUNT` only after verifying inventory) and rejects collections missing previously seen properties. Reload this unpacked extension, enable All linked locks, Save, and Refresh now. Existing upload/view keys remain unchanged. Automatic collection continues every 24 hours while the signed-in Guesty tab and Chrome are open. Removal of a linked property requires an intentional server configuration/restart; incomplete refreshes do not erase last good readings.
 
 This extension observes successful lock-list responses in your signed-in Guesty tab. It never reads Authorization headers, cookies, passwords, or access codes. It forwards only listing ID, battery percentage, device online status, and collection time. No lock or Guesty write operation is implemented.
 
@@ -26,7 +26,7 @@ Deploy the accompanying ocean-pricing server change, then add these variables to
 
 Generate each secret separately in PowerShell: `[Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))`. Enter secrets directly into Render and the extension/calendar, never source files or chat.
 
-The dedicated `/api/lock-feed` endpoint uses separate upload and viewing credentials. It does not call Guesty, change prices/tasks/codes, or publish readings to GitHub. Readings are held in server memory for this pilot. A server restart clears them until the next successful collection; the calendar retains its last displayed reading in memory and marks failed refreshes stale. Multiple Render instances are not supported in this pilot.
+The dedicated `/api/lock-feed` endpoint uses separate upload and viewing credentials. A complete validated upload is encrypted with AES-GCM using a key derived from the upload secret and inventory configuration. The encrypted batch is saved in the existing private data store (private repository history or persistent disk). Only the latest batch is loaded on restart. No plaintext readings are added to GitHub by this feed. Rotating the upload key or changing the inventory configuration requires a fresh upload. Run one server instance. The calendar requests recovery on an empty feed or after 24 hours, with a 15-minute retry interval. The one-hour stale warning still applies.
 
 ## Install in Chrome
 
@@ -36,7 +36,7 @@ The dedicated `/api/lock-feed` endpoint uses separate upload and viewing credent
 4. Check that the popup reports one successful upload. If Guesty redirected to login, sign in, reopen Locks Manager, and refresh again.
 5. Deploy the calendar changes. Click Staff lock access and enter `CALENDAR_KEY`. Compare 113B-13N against Guesty. This is the latest Guesty response, not a direct poll of the physical lock.
 
-When enabled, the extension reloads one open Locks Manager tab every 15 minutes. Leave a dedicated Guesty lock tab open; reloading may interrupt use of that tab. It does not open tabs or bypass login/MFA. Chrome must be running and the computer awake. There is no guaranteed weekly sign-in schedule: Guesty decides session expiry. Popup timestamps indicate successful uploads, not merely successful page loads.
+When enabled, the extension reloads one open Locks Manager tab every 24 hours. Leave a dedicated Guesty lock tab open; reloading may interrupt use of that tab. It does not open tabs or bypass login/MFA. Chrome must be running and the computer awake. There is no guaranteed weekly sign-in schedule: Guesty decides session expiry. Popup timestamps indicate successful uploads, not merely successful page loads.
 
 Disable collection in the popup or remove the extension to stop it. Rotate the upload key in Render if the browser profile is lost. Keys are stored in Chrome local extension storage, NOT synced, restricted to trusted extension contexts. A person with access to the unlocked browser profile may retrieve them. Calendar staff keys are memory-only and must be entered again after reload. This is shared-key access, not individual staff accounts.
 
