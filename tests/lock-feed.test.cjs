@@ -69,3 +69,37 @@ test('private lock feed isolates credentials, validates complete scope, and neve
   assert.equal((await call('POST', 'upload', { ...payload, locks: [{ listingId: 'unknown', online: false }] })).status, 400);
   assert.equal((await call('GET', 'staff')).body.locks[0].online, true);
 });
+
+test('encrypted private backup restores a complete feed after restart and rejects rollback', async t => {
+  const {Store} = require('../core.cjs');
+  const fs = require('node:fs');
+  const dir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'locks-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  const store = new Store(dir);
+  store.data.properties = [{id:'one',name:'One'}];
+  let saved;
+  store.remote = {save(data){saved = structuredClone(data)}, async flush(){}};
+  const env = {EXTENSION_KEY:'test-upload', CALENDAR_KEY:'test-view', LOCK_EXPECTED_LISTING_IDS:'one'};
+  let feed = createLockFeed({store,env});
+  async function request(input) {
+    const req = {method:input?'POST':'GET',headers:{authorization:'Bearer '+(input?env.EXTENSION_KEY:env.CALENDAR_KEY)},async *[Symbol.asyncIterator](){yield JSON.stringify(input)}};
+    const res = {writeHead(s){this.status=s},end(body){this.body=JSON.parse(body)}};
+    await feed(req,res,new URL('https://example.org/api/lock-feed'));
+    return res;
+  }
+  const batch = {complete:true,capturedAt:new Date(Date.now()-5000).toISOString(),locks:[{listingId:'one',online:true,batteryPercent:72}]};
+  assert.equal((await request(batch)).status,200);
+  assert.ok(saved.sealedLockFeed);
+  assert.doesNotMatch(JSON.stringify(saved),/batteryPercent|test-upload|test-view/);
+  assert.equal(store.backup().sealedLockFeed,undefined);
+  feed = createLockFeed({store,env});
+  store.data = structuredClone(saved);
+  assert.equal((await request()).body.capturedAt,batch.capturedAt);
+  assert.equal((await request(batch)).status,409);
+  store.remote.flush = async()=>{throw Error('unavailable')};
+  assert.equal((await request({...batch,capturedAt:new Date().toISOString()})).status,503);
+  assert.equal((await request()).body.locks[0].batteryPercent,72);
+  store.data.sealedLockFeed='corrupt';
+  feed = createLockFeed({store,env});
+  assert.equal((await request()).body.locks.length,0);
+});

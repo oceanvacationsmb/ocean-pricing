@@ -1,7 +1,31 @@
 const { snapshot, authorized } = require('./agent-api.cjs');
 
+const crypto = require('node:crypto');
+
+// Bind recovery to the uploader and inventory scope. Never store the keys or
+// plaintext readings in the pricing backup or expose this field via /api/backup.
+function recoveryKey(uploadKey, env) {
+  return crypto.createHmac('sha256', uploadKey).update(JSON.stringify([
+    'lock-feed-v1', env.LOCK_EXPECTED_LISTING_IDS, env.LOCK_EXPECTED_COUNT
+  ])).digest();
+}
+function seal(readings, key) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(readings)), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64');
+}
+function restore(encoded, key) {
+  const bytes = Buffer.from(encoded, 'base64');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
+  decipher.setAuthTag(bytes.subarray(12, 28));
+  return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString());
+}
+
 function createLockFeed({ store, providers, env = process.env }) {
   let latest = null;
+  let loaded = false;
+  let saving = false;
   const lockProperties = new Map();
   return async (req, res, url) => {
     if (url.pathname !== '/api/lock-feed') return false;
@@ -26,10 +50,19 @@ function createLockFeed({ store, providers, env = process.env }) {
     const uploadKey = env.EXTENSION_KEY || env.LOCK_COLLECTOR_KEY;
     const viewKey = env.CALENDAR_KEY || env.LOCK_VIEW_KEY;
     if (!authorized(req, req.method === 'POST' ? uploadKey : viewKey)) return send(401, { error: 'Lock access key not accepted.' });
+    // Remote storage loads after createLockFeed, before the first request.
+    const key = uploadKey && recoveryKey(uploadKey, env);
+    if (!loaded && key) {
+      loaded = true;
+      if (store.data.sealedLockFeed) {
+        try { latest = restore(store.data.sealedLockFeed, key); }
+        catch { console.warn('Lock cache unavailable. Waiting for a complete collection.'); }
+      }
+    }
     if (req.method === 'GET') return send(200, {
       ok: true, capturedAt: latest?.capturedAt || null, locks: latest?.locks || [],
       source: 'guesty-browser-collector', stale: !latest || Date.now() - Date.parse(latest.capturedAt) > 3600000,
-      warning: latest ? null : 'No readings collected since the server started.'
+      warning: latest ? null : 'Waiting for a complete collection.'
     });
     try {
       let raw = '';
@@ -56,13 +89,28 @@ function createLockFeed({ store, providers, env = process.env }) {
         catalog.set(lock.listingId, lockProperties.get(lock.listingId));
       }
       const next = snapshot(input, [...catalog.values()]);
+      if (saving) return send(503, { error: 'Another collection is being saved.' });
       if (latest && Date.parse(next.capturedAt) <= Date.parse(latest.capturedAt)) return send(409, { error: 'Older readings were rejected.' });
       const expected = String(env.LOCK_EXPECTED_LISTING_IDS || '').split(',').map(x => x.trim()).filter(Boolean);
       if (expected.length === 1 && expected[0] === 'all') {
         const minimum = Math.max(Number(env.LOCK_EXPECTED_COUNT || 26), latest?.locks.length || 0);
         if (!Number.isInteger(minimum) || minimum < 1 || next.locks.length < minimum || latest?.locks.some(old => !next.locks.some(lock => lock.listingId === old.listingId))) return send(400, { error: 'Incomplete lock collection. Previous readings were kept.' });
       } else if (!expected.length || expected.some(id => !next.locks.some(lock => lock.listingId === id)) || next.locks.some(lock => !expected.includes(lock.listingId))) return send(400, { error: 'Collection does not match the configured test properties.' });
-      latest = { ...next, source: 'guesty-browser-collector' };
+      const batch = { ...next, source: 'guesty-browser-collector' };
+      if (store.save && store.flush) {
+        const previous = store.data.sealedLockFeed;
+        saving = true;
+        try {
+          store.data.sealedLockFeed = seal(batch, key);
+          store.save();
+          await store.flush();
+        } catch {
+          store.data.sealedLockFeed = previous;
+          try { store.save(); await store.flush(); } catch { /* Keep the previous in-memory batch. */ }
+          return send(503, { error: 'Could not save lock readings.' });
+        } finally { saving = false; }
+      }
+      latest = batch;
       return send(200, { ok: true, count: latest.locks.length, capturedAt: latest.capturedAt });
     } catch (error) {
       return send(error.status || 400, { error: error.status ? error.message : 'Invalid lock collection.' });
