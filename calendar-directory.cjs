@@ -5,12 +5,14 @@ function createCalendarDirectory(providers) {
   let cached, expires = 0, pending;
   async function read() {
     const matches = new Map();
+    const candidates = [];
     for (let skip = 0; skip < 10000; skip += 100) {
       const query = new URLSearchParams({ active: 'true', limit: '100', skip: String(skip), fields: '_id nickname active pms.active address.city' });
       const result = await providers.guestyGet('/listings?' + query);
       const rows = Array.isArray(result) ? result : result.results;
       if (!Array.isArray(rows)) throw Error('Guesty listing directory is unavailable.');
       for (const row of rows) {
+        if (/120/.test(String(row.nickname || ''))) candidates.push({ listingId: String(row._id || ''), nickname: String(row.nickname || ''), active: row.active === true });
         if (row.active !== true || row.pms?.active === false) continue;
         const wanted = names.find(name => normalize(name) === normalize(row.nickname));
         if (!wanted) continue;
@@ -19,7 +21,11 @@ function createCalendarDirectory(providers) {
       }
       if (rows.length < 100) break;
     }
-    if (matches.size !== names.length) throw Error('The requested calendar property was not found in active Guesty listings.');
+    if (matches.size !== names.length) {
+      const error = Error('The requested calendar property was not found in active Guesty listings.');
+      error.directoryReason = 'listing_name_not_found'; error.candidates = candidates;
+      throw error;
+    }
     cached = [...matches.values()]; expires = Date.now() + 300000;
     return cached;
   }
@@ -34,8 +40,9 @@ function createCalendarDirectory(providers) {
         await pending;
       }
       res.writeHead(200); res.end(JSON.stringify({ ok: true, properties: cached }));
-    } catch {
-      res.writeHead(502); res.end(JSON.stringify({ ok: false, message: 'Guesty calendar property directory could not be verified.' }));
+    } catch (error) {
+      res.writeHead(502); res.end(JSON.stringify({ ok: false, message: 'Guesty calendar property directory could not be verified.',
+        reason: error.directoryReason || 'upstream_request_failed', ...(error.candidates ? { candidates: error.candidates } : {}) }));
     }
     return true;
   };
