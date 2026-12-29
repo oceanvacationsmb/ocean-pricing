@@ -1,4 +1,4 @@
-const names = ['120-14'];
+const names = ['120B-14'];
 const normalize = value => String(value || '').replace(/^(?:GCSSB|GC|SSB|NMB|MB|MI)\s*-\s*/i, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
 
 function createCalendarDirectory(providers) {
