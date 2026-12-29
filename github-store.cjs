@@ -7,7 +7,8 @@ class GitHubStore{
  async call(route,options={}){
   let response;try{response=await this.request(this.base+route,{...options,redirect:'error',signal:AbortSignal.timeout(30000),headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+this.token,'X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json',...options.headers}});}catch{throw fail(503,'GitHub storage could not be reached. Your change is not confirmed saved to GitHub.');}
   if(response.status===404&&options.allowMissing)return null;
-  if(!response.ok)throw fail(503,response.status===409||response.status===422?'GitHub data changed elsewhere. Restart the service to reload it before saving.':'GitHub storage rejected the request ('+response.status+'). Check its token and repository access.');
+  if(response.status===409||response.status===422)throw Object.assign(fail(503,'GitHub data changed elsewhere. Restart the service to reload it before saving.'),{conflict:true});
+  if(!response.ok)throw fail(503,'GitHub storage rejected the request ('+response.status+'). Check its token and repository access.');
   return response.json();
  }
  async load(){

@@ -37,6 +37,8 @@ test('read-only connector distinguishes bearer denial, Guesty failures, and loca
   assert.ok(!events.some(e=>e.stage.startsWith('guesty_')));
   assert.equal(await call('read_inbox'),'failed');
   assert.ok(events.some(e=>e.stage==='guesty_token' && e.status===429 && e.challenge));
+  // Simulate the end of the brief no-header cooldown.
+  providers.pacing.pauses.clear();
   tokenStatus = 200;
   assert.equal(await call('read_messages'),'failed');
   assert.ok(events.some(e=>e.stage==='guesty_api' && e.status===403));

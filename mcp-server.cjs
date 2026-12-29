@@ -65,6 +65,9 @@ function createMcpApp({store,providers,hosting,diagnosticLog}){
      return output;
     }catch(error){
      toolEvent(name,'failed',error.status);
+     if(error.status===429 && error.retryAt){
+      return {...result({error:error.message,status:429,retryAfterSeconds:error.retryAfterSeconds,retryAt:error.retryAt}),isError:true};
+     }
      return {...result({error:error.status?error.message:'Guesty operation failed. No automatic retry was made.'}),isError:true};}
    });
   }
