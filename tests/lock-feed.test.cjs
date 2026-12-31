@@ -1,6 +1,27 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createLockFeed } = require('../lock-feed.cjs');
+
+test('400ANEW mapping preserves observation time and does not change completeness checks', async () => {
+  const id = '68db1aa7aae7e80013b094d9';
+  const feed = createLockFeed({ store: { data: { properties: [{ id, name: 'NMB - 400A' }] } },
+    env: { EXTENSION_KEY: 'upload', CALENDAR_KEY: 'staff', LOCK_EXPECTED_LISTING_IDS: 'all', LOCK_EXPECTED_COUNT: '1' } });
+  async function call(method, input) {
+    const req = { method, headers: { authorization: 'Bearer ' + (method === 'GET' ? 'staff' : 'upload') }, async *[Symbol.asyncIterator]() { yield JSON.stringify(input); } };
+    const res = { setHeader() {}, writeHead(status) { this.status = status; }, end(text) { this.body = JSON.parse(text); } };
+    await feed(req, res, new URL('https://example.com/api/lock-feed')); return res;
+  }
+  for (const age of [2000, 1000]) {
+    const capturedAt = new Date(Date.now() - age).toISOString();
+    const saved = await call('POST', { complete: true, capturedAt, locks: [{ listingId: id, batteryPercent: 42, online: true }] });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.body.count, 1);
+    const result = await call('GET');
+    assert.equal(result.body.capturedAt, capturedAt);
+    assert.equal(result.body.locks.length, 2);
+    assert.equal(result.body.locks[1].sourceListingId, id);
+  }
+});
 test('lock-only properties are verified with Guesty without changing pricing catalog', async () => {
   const id = '68db1a47ccc0790022ab80c6';
   const properties = [];

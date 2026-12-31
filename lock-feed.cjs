@@ -1,4 +1,5 @@
 const { snapshot, authorized } = require('./agent-api.cjs');
+const { calendarLockReadings } = require('./calendar-lock-links.cjs');
 
 const crypto = require('node:crypto');
 
@@ -60,7 +61,7 @@ function createLockFeed({ store, providers, env = process.env }) {
       }
     }
     if (req.method === 'GET') return send(200, {
-      ok: true, capturedAt: latest?.capturedAt || null, locks: latest?.locks || [],
+      ok: true, capturedAt: latest?.capturedAt || null, locks: calendarLockReadings(latest?.locks || []),
       source: 'guesty-browser-collector', stale: !latest || Date.now() - Date.parse(latest.capturedAt) > 3600000,
       warning: latest ? null : 'Waiting for a complete collection.'
     });
