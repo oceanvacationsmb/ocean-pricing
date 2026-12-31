@@ -1,4 +1,4 @@
-const names = ['120B-14'];
+const names = ['120B-14', '400ANEW'];
 const normalize = value => String(value || '').replace(/^(?:GCSSB|GC|SSB|NMB|MB|MI)\s*-\s*/i, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
 
 function createCalendarDirectory(providers) {
@@ -21,7 +21,7 @@ function createCalendarDirectory(providers) {
       }
       if (rows.length < 100) break;
     }
-    if (matches.size !== names.length) {
+    if (!matches.size) {
       const error = Error('The requested calendar property was not found in active Guesty listings.');
       error.directoryReason = 'listing_name_not_found'; error.candidates = candidates;
       throw error;
@@ -39,7 +39,8 @@ function createCalendarDirectory(providers) {
         if (!pending) pending = read().finally(() => { pending = null; });
         await pending;
       }
-      res.writeHead(200); res.end(JSON.stringify({ ok: true, properties: cached }));
+      const missingProperties = names.filter(name => !cached.some(row => normalize(row.nickname) === normalize(name)));
+      res.writeHead(200); res.end(JSON.stringify({ ok: true, properties: cached, ...(missingProperties.length ? { missingProperties } : {}) }));
     } catch (error) {
       res.writeHead(502); res.end(JSON.stringify({ ok: false, message: 'Guesty calendar property directory could not be verified.',
         reason: error.directoryReason || 'upstream_request_failed', ...(error.candidates ? { candidates: error.candidates } : {}) }));
