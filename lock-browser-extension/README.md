@@ -1,6 +1,8 @@
 # Ocean Vacations lock reader: one-property pilot
 
-## Collector diagnostics (0.4.0)
+## Collector diagnostics (0.4.1)
+
+Automatic collection now runs every two hours. Reload the existing unpacked extension once; its saved key and preferences remain unchanged. Manual Refresh now remains available. The server recognizes the confirmed old 400A / 400ANEW lock replacement when checking inventory, without merging reservation data. Rejected incomplete uploads now identify missing properties and the minimum required count.
 
 One physical lock can now report health for multiple distinct linked Guesty
 listings. Partial pages, unassigned locks and ambiguous duplicate listing
@@ -49,7 +51,7 @@ The dedicated `/api/lock-feed` endpoint uses separate upload and viewing credent
 4. Check that the popup reports one successful upload. If Guesty redirected to login, sign in, reopen Locks Manager, and refresh again.
 5. Deploy the calendar changes. Click Staff lock access and enter `CALENDAR_KEY`. Compare 113B-13N against Guesty. This is the latest Guesty response, not a direct poll of the physical lock.
 
-When enabled, the extension reloads one open Locks Manager tab every 24 hours. Leave a dedicated Guesty lock tab open; reloading may interrupt use of that tab. It does not open tabs or bypass login/MFA. Chrome must be running and the computer awake. There is no guaranteed weekly sign-in schedule: Guesty decides session expiry. Popup timestamps indicate successful uploads, not merely successful page loads.
+When enabled, the extension refreshes Locks Manager every two hours. If no lock tab exists but a signed-in Guesty tab is open, it opens Locks Manager in a background tab. It does not bypass login/MFA. Chrome must be running and the computer awake. Guesty decides session expiry. Popup timestamps indicate successful uploads, not merely successful page loads.
 
 Disable collection in the popup or remove the extension to stop it. Rotate the upload key in Render if the browser profile is lost. Keys are stored in Chrome local extension storage, NOT synced, restricted to trusted extension contexts. A person with access to the unlocked browser profile may retrieve them. Calendar staff keys are memory-only and must be entered again after reload. This is shared-key access, not individual staff accounts.
 

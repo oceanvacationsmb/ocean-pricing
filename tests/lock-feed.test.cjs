@@ -22,6 +22,26 @@ test('400ANEW mapping preserves observation time and does not change completenes
     assert.equal(result.body.locks[1].sourceListingId, id);
   }
 });
+test('confirmed 400A replacement satisfies inventory without accepting unrelated missing locks', async () => {
+  const old = '68db1aa7aae7e80013b094d9', replacement = '6b35b69ca2429800e45cfc6a';
+  const properties = [{ id: old, name: '400A' }, { id: replacement, name: '400ANEW' }, { id: 'other', name: 'Other property' }];
+  const feed = createLockFeed({ store: { data: { properties } }, env: { EXTENSION_KEY: 'upload', CALENDAR_KEY: 'view', LOCK_EXPECTED_LISTING_IDS: 'all', LOCK_EXPECTED_COUNT: '2' } });
+  async function call(ids, age) {
+    const input = { complete: true, capturedAt: new Date(Date.now() - age).toISOString(), locks: ids.map(listingId => ({ listingId, online: true, batteryPercent: 80 })) };
+    const req = { method: 'POST', headers: { authorization: 'Bearer upload' }, async *[Symbol.asyncIterator]() { yield JSON.stringify(input); } };
+    const res = { setHeader() {}, writeHead(status) { this.status = status; }, end(text) { this.body = JSON.parse(text); } };
+    await feed(req, res, new URL('https://example.com/api/lock-feed')); return res;
+  }
+  assert.equal((await call([old, 'other'], 4000)).status, 200);
+  assert.equal((await call([replacement, 'other'], 3000)).status, 200);
+  assert.equal((await call([old, replacement, 'other'], 2000)).status, 200);
+  assert.equal((await call([replacement, 'other'], 1000)).status, 200);
+  const incomplete = await call([replacement], 0);
+  assert.equal(incomplete.status, 400);
+  assert.deepEqual(incomplete.body.missingProperties, ['Other property']);
+  assert.equal(incomplete.body.minimumCount, 2);
+});
+
 test('lock-only properties are verified with Guesty without changing pricing catalog', async () => {
   const id = '68db1a47ccc0790022ab80c6';
   const properties = [];

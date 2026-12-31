@@ -1,7 +1,9 @@
 const endpoint = 'https://ocean-pricing.onrender.com/api/lock-feed';
 chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
-chrome.runtime.onInstalled.addListener(() => chrome.alarms.create('refresh-locks', { periodInMinutes: 1440 }));
-chrome.runtime.onStartup.addListener(() => chrome.alarms.create('refresh-locks', { periodInMinutes: 1440 }));
+const scheduleRefresh = () => chrome.alarms.create('refresh-locks', { periodInMinutes: 120 });
+chrome.runtime.onInstalled.addListener(scheduleRefresh);
+chrome.runtime.onStartup.addListener(scheduleRefresh);
+scheduleRefresh();
 let refreshPending = null;
 function refresh() {
   if (!refreshPending) refreshPending = refreshOnce().finally(() => { refreshPending = null; });
@@ -81,7 +83,12 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         'Connectivity must be true, false, or null.',
         'Invalid lock collection.'
       ]);
-      const reason = safeErrors.has(details.error) ? ' ' + details.error : '';
+      let reason = safeErrors.has(details.error) ? ' ' + details.error : '';
+      if (details.error === 'Incomplete lock collection. Previous readings were kept.') {
+        if (Number.isInteger(details.minimumCount) && details.minimumCount > locks.length) reason += ' Server requires at least ' + details.minimumCount + ' readings.';
+        const missing = Array.isArray(details.missingProperties) ? details.missingProperties.filter(name => typeof name === 'string').slice(0, 20) : [];
+        if (missing.length) reason += ' Missing: ' + missing.map(name => name.slice(0, 100)).join(', ') + '.';
+      }
       throw Error('Upload failed (HTTP ' + response.status + ', ' + locks.length + ' readings).' + reason);
     }
     await chrome.storage.local.set({ status: 'Uploaded ' + locks.length + ' lock reading(s).', lastSuccess: new Date().toISOString(), collectionFailed: false });

@@ -18,4 +18,8 @@ function calendarLockReadings(locks) {
   return result;
 }
 
-module.exports = { calendarLockReadings };
+function lockInventoryIdentity(listingId) {
+  return links.find(link => link.sourceListingId === listingId)?.listingId || listingId;
+}
+
+module.exports = { calendarLockReadings, lockInventoryIdentity };

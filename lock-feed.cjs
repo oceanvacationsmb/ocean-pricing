@@ -1,5 +1,5 @@
 const { snapshot, authorized } = require('./agent-api.cjs');
-const { calendarLockReadings } = require('./calendar-lock-links.cjs');
+const { calendarLockReadings, lockInventoryIdentity } = require('./calendar-lock-links.cjs');
 
 const crypto = require('node:crypto');
 
@@ -94,8 +94,15 @@ function createLockFeed({ store, providers, env = process.env }) {
       if (latest && Date.parse(next.capturedAt) <= Date.parse(latest.capturedAt)) return send(409, { error: 'Older readings were rejected.' });
       const expected = String(env.LOCK_EXPECTED_LISTING_IDS || '').split(',').map(x => x.trim()).filter(Boolean);
       if (expected.length === 1 && expected[0] === 'all') {
-        const minimum = Math.max(Number(env.LOCK_EXPECTED_COUNT || 26), latest?.locks.length || 0);
-        if (!Number.isInteger(minimum) || minimum < 1 || next.locks.length < minimum || latest?.locks.some(old => !next.locks.some(lock => lock.listingId === old.listingId))) return send(400, { error: 'Incomplete lock collection. Previous readings were kept.' });
+        const minimum = Number(env.LOCK_EXPECTED_COUNT || 26);
+        const identities = new Set(next.locks.map(lock => lockInventoryIdentity(lock.listingId)));
+        const missing = (latest?.locks || []).filter(old => !identities.has(lockInventoryIdentity(old.listingId)));
+        if (!Number.isInteger(minimum) || minimum < 1 || next.locks.length < minimum || missing.length) return send(400, {
+          error: 'Incomplete lock collection. Previous readings were kept.',
+          receivedCount: next.locks.length,
+          minimumCount: Number.isInteger(minimum) && minimum > 0 ? minimum : null,
+          missingProperties: missing.map(lock => String(lock.propertyName || lock.listingId).slice(0, 200)).slice(0, 20)
+        });
       } else if (!expected.length || expected.some(id => !next.locks.some(lock => lock.listingId === id)) || next.locks.some(lock => !expected.includes(lock.listingId))) return send(400, { error: 'Collection does not match the configured test properties.' });
       const batch = { ...next, source: 'guesty-browser-collector' };
       if (store.save && store.flush) {
