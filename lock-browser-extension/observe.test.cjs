@@ -29,8 +29,27 @@ test('partial, duplicate, empty, and unrelated responses cannot overwrite readin
     { cursor: { hasMore: false }, data: [] },
     { cursor: { hasMore: false }, data: [{ listings: [{ id: 'one' }] }, { listings: [{ id: 'one' }] }] }
   ]) {
-    const b = browser(payload); const xhr = new b.XHR(); xhr.open('GET', url); xhr.send(); assert.equal(b.messages.length, 0);
+    const b = browser(payload); const xhr = new b.XHR(); xhr.open('GET', url); xhr.send();
+    assert.equal(b.messages.some(message => message.type === 'OV_LOCK_HEALTH_V1'), false);
+    assert.equal(b.messages[0].type, 'OV_LOCK_HEALTH_ERROR_V1');
   }
+});
+
+test('one physical lock linked to multiple distinct listings uploads all verified listing readings', () => {
+  const b = browser({ cursor: { hasMore: false }, data: [{ batteryLevel: .81, online: true, listings: [{ id: 'old' }, { id: 'new' }], code: 'PRIVATE' }] });
+  const xhr = new b.XHR(); xhr.open('GET', url); xhr.send();
+  assert.equal(b.messages.length, 1);
+  assert.equal(b.messages[0].locks.length, 2);
+  assert.equal(b.messages[0].locks[1].listingId, 'new');
+  assert.equal(b.messages[0].locks[1].batteryPercent, 81);
+  assert.equal(JSON.stringify(b.messages).includes('PRIVATE'), false);
+});
+
+test('an unassigned lock reports a safe reason without forwarding partial readings', () => {
+  const b = browser({ cursor: { hasMore: false }, data: [{ listings: [], code: 'PRIVATE' }] });
+  const xhr = new b.XHR(); xhr.open('GET', url); xhr.send();
+  assert.equal(b.messages[0].code, 'unlinked_lock');
+  assert.equal(JSON.stringify(b.messages).includes('PRIVATE'), false);
 });
 test('fetch capture retains unknown connectivity instead of guessing offline', async () => {
   const b = browser({ cursor: { hasMore: false }, data: [{ batteryLevel: null, listings: [{ id: 'one' }] }] });

@@ -1,5 +1,18 @@
 # Ocean Vacations lock reader: one-property pilot
 
+## Collector diagnostics (0.4.0)
+
+One physical lock can now report health for multiple distinct linked Guesty
+listings. Partial pages, unassigned locks and ambiguous duplicate listing
+assignments keep the previous snapshot and report a safe diagnostic instead of
+silently dropping the response. The calendar can read the extension's upload
+status without receiving its upload key or Guesty credentials.
+
+Reload the existing unpacked extension once in Chrome Extensions, then reload
+the shared calendar and click Refresh locks. Do not remove/reinstall it or clear
+its saved settings. A successful Open API credential deployment is not a fresh
+browser collection. The computer must still be awake and signed in to Guesty.
+
 ## Any Guesty page (0.3.1)
 
 An open Guesty tab anywhere in app.guesty.com is now sufficient to start collection. If there is no lock-list tab, Refresh or the daily alarm opens one inactive background tab using the existing Guesty session. It never navigates the inbox/calendar tab or bypasses sign-in. The background lock tab remains open for subsequent collections; if closed, it is recreated on the next collection while another Guesty tab exists. Computer awake, Chrome running, and a valid Guesty session are still required.

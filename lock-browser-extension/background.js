@@ -8,6 +8,7 @@ function refresh() {
   return refreshPending;
 }
 async function refreshOnce() {
+  await chrome.storage.local.set({ collectionFailed: false });
   const { enabled } = await chrome.storage.local.get('enabled');
   if (!enabled) {
     await chrome.storage.local.set({ status: 'Enable collection and click Save first.' });
@@ -32,7 +33,24 @@ chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === 'refresh-locks')
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   (async () => {
     const calendarSender = sender.url && /^https:\/\/oceanvacationsmb\.github\.io\/-shared_calendar-\/calendar_all\/(?:index\.html)?(?:[?#].*)?$/.test(sender.url);
+    if (message.type === 'collectorStatus' && sender.id === chrome.runtime.id && calendarSender) {
+      const state = await chrome.storage.local.get(['status', 'lastSuccess', 'collectionFailed']);
+      return { ok: true, status: String(state.status || '').slice(0, 600), lastSuccess: state.lastSuccess || null, failed: state.collectionFailed === true, version: chrome.runtime.getManifest().version };
+    }
     if (message.type === 'refresh' && sender.id === chrome.runtime.id && (sender.url === chrome.runtime.getURL('popup.html') || calendarSender)) return await refresh();
+    if (message.type === 'collectionError' && sender.tab && new URL(sender.url).origin === 'https://app.guesty.com') {
+      const errors = {
+        invalid_response: 'Guesty returned an unrecognized or empty lock list. Previous readings were kept.',
+        partial_collection: 'Guesty returned a partial lock list. Show the complete linked-lock list, without search filters. Previous readings were kept.',
+        unlinked_lock: 'A lock has no assigned Guesty property. Check its listing assignment in Guesty. Previous readings were kept.',
+        ambiguous_listing: 'More than one lock references the same Guesty property. Check the listing assignments. Previous readings were kept.',
+        request_failed: 'Guesty did not return the lock list successfully. Check the signed-in Guesty lock page. Previous readings were kept.'
+      };
+      if (!Object.hasOwn(errors, message.code)) return { ok: false };
+      await chrome.storage.local.set({ status: errors[message.code], collectionFailed: true });
+      await chrome.action.setBadgeText({ text: '!' });
+      return { ok: false };
+    }
     if (message.type !== 'readings' || !sender.tab || new URL(sender.url).origin !== 'https://app.guesty.com') return { ok: false };
     const { enabled, collectorKey, listingId, allLocks } = await chrome.storage.local.get(['enabled', 'collectorKey', 'listingId', 'allLocks']);
     if (!enabled) return { ok: false };
@@ -66,11 +84,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       const reason = safeErrors.has(details.error) ? ' ' + details.error : '';
       throw Error('Upload failed (HTTP ' + response.status + ', ' + locks.length + ' readings).' + reason);
     }
-    await chrome.storage.local.set({ status: 'Uploaded ' + locks.length + ' lock reading(s).', lastSuccess: new Date().toISOString() });
+    await chrome.storage.local.set({ status: 'Uploaded ' + locks.length + ' lock reading(s).', lastSuccess: new Date().toISOString(), collectionFailed: false });
     await chrome.action.setBadgeText({ text: 'OK' });
     return { ok: true };
   })().then(reply).catch(async error => {
-    await chrome.storage.local.set({ status: error.message });
+    await chrome.storage.local.set({ status: error.message, collectionFailed: true });
     await chrome.action.setBadgeText({ text: '!' });
     reply({ ok: false });
   });
