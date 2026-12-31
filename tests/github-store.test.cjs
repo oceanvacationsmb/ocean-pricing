@@ -15,6 +15,19 @@ test('GitHub serializes saves, skips identical content and reloads rates and set
 test('GitHub conflicts never overwrite remote data and failures are observable',async()=>{
  const fake=fixture(),remote=new GitHubStore({repo:'test/data',token:'test-only',request:fake.request});await remote.load();await remote.save(empty());fake.setConflict();await assert.rejects(remote.save({...empty(),propertyOrder:['new']}),/changed elsewhere/);await assert.rejects(remote.flush());assert.equal(fake.writes.length,1);
 });
+
+test('verified calendar directory survives the existing private backend backup',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ocean-directory-'));
+ try{
+  const fake=fixture(),options={repo:'test/data',token:'test-only',request:fake.request};
+  const store=new Store(dir);store.remote=new GitHubStore(options);await store.remote.load();
+  store.data.calendarPropertyDirectory={verifiedAt:'2026-12-30T12:00:00Z',properties:[{listingId:'sample-id',nickname:'GCSSB - 120B-14',city:'Surfside Beach'}]};
+  store.save();await store.flush();
+  const restored=await new GitHubStore(options).load();
+  assert.deepEqual(restored.calendarPropertyDirectory,store.data.calendarPropertyDirectory);
+  assert.deepEqual(restored.properties,[]);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
 test('public data repositories and malformed backups fail closed',async()=>{
  const options={repo:'test/data',token:'test-only'};
  await assert.rejects(new GitHubStore({...options,request:async()=>({ok:true,json:async()=>({private:false})})}).load(),/must be private/);

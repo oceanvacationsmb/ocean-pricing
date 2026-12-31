@@ -5,7 +5,7 @@ function createApp({directory=path.join(__dirname,'.local'),providers=new Provid
  const ratingUpdate=new (require('./ratings.cjs').RatingUpdate)(store,providers,ratingReader);
  const auth=hosting?new (require('./auth.cjs').DashboardAuth)(hosting):null;
  const agentApi=require('./agent-api.cjs').createAgentApi({store,providers});
- const calendarDirectory=require('./calendar-directory.cjs').createCalendarDirectory(providers);
+ const calendarDirectory=require('./calendar-directory.cjs').createCalendarDirectory(providers,store);
  const lockFeed=require('./lock-feed.cjs').createLockFeed({store,providers});
  const connector=require('./mcp-server.cjs').createMcpApp({store,providers,hosting});
  const send=async(res,status,body)=>{if(status<400){try{await store.flush();}catch(error){status=503;body={error:error.message||'GitHub saving failed. Your change is not confirmed saved.'};}}res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(body));};
